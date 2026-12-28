@@ -72,7 +72,12 @@ import type { FundingSource } from '@/types/wallet'
 import { safeBig } from '@/lib/big'
 import { ZEC_DECIMALS } from '@/config/wallet'
 import { useZnsResolve } from '@/popup/hooks/useZnsResolve'
-import { sanitizeMemoForRecipient, supportsZcashMemo } from '@/lib/zcash-memo'
+import {
+  getZcashMemoByteLength,
+  MAX_ZCASH_MEMO_BYTES,
+  sanitizeMemoForRecipient,
+  supportsZcashMemo
+} from '@/lib/zcash-memo'
 import {
   getShieldableTransparentBalance,
   hasEnoughTransparentBalanceToShield
@@ -95,8 +100,6 @@ import {
   resolveZcashTransparentShieldMaximum,
   resolveZcashSendRecipientInput
 } from '@/popup/services/zcash-send-validation'
-
-const MAX_ZCASH_MEMO_BYTES = 512
 
 export function useZcashTransfer({
   active = true,
@@ -483,10 +486,12 @@ export function useZcashTransfer({
   const shieldableBalance = getShieldableTransparentBalance(balance)
 
   const recipientSupportsMemo = supportsZcashMemo(effectiveToAddress)
+  const memoByteLength = getZcashMemoByteLength(memo)
+  const memoTooLong = memoByteLength > MAX_ZCASH_MEMO_BYTES
   const effectiveMemo =
-    isSelfMove || isNu8 ? '' : sanitizeMemoForRecipient(effectiveToAddress, memo)
+    isSelfMove || isNu8 || memoTooLong ? '' : sanitizeMemoForRecipient(effectiveToAddress, memo)
   const memoAllowed = !isSelfMove && !isNu8 && !restrictedRecipient && !sendPrivately
-  const memoUnsupported = Boolean(memoAllowed && memo && !recipientSupportsMemo)
+  const memoInvalid = Boolean(memoAllowed && memo && (!recipientSupportsMemo || memoTooLong))
   const restrictedFunding = restrictedRecipient && !sendPrivately && !recipientFundingError
   const requiredBalanceEmpty =
     restrictedFunding && balanceKnown && !safeBig(sourceBalance.available).gt(0)
@@ -950,7 +955,7 @@ export function useZcashTransfer({
       )
       return
     }
-    if (recipientReady && !moveUnavailable && isValidAmount && feeReady && !memoUnsupported) {
+    if (recipientReady && !moveUnavailable && isValidAmount && feeReady && !memoInvalid) {
       if (isConfidentialMove) beginMoveReview()
       captureTransferReview()
       setShowReview(true)
@@ -965,7 +970,7 @@ export function useZcashTransfer({
       !isValidAmount ||
       !feeReady ||
       (isNu8 && !reviewedTransfer?.quoteKey) ||
-      memoUnsupported ||
+      memoInvalid ||
       !currentAccount ||
       syncBlocked ||
       moveUnavailable ||
@@ -1267,7 +1272,7 @@ export function useZcashTransfer({
     moveUnavailable ||
     (isConfidentialMove && !moveQuoteReady) ||
     !isValidAmount ||
-    memoUnsupported ||
+    memoInvalid ||
     (sendPrivately ? !privatePreviewReady : !feeReady) ||
     syncBlocked ||
     (isTransparentToShieldMove && !hasEnoughTransparentBalanceToShield(shieldableBalance))
@@ -1365,13 +1370,11 @@ export function useZcashTransfer({
     },
     memoField: {
       value: memo,
-      byteLength: new TextEncoder().encode(memo).length,
+      byteLength: memoByteLength,
       maxBytes: MAX_ZCASH_MEMO_BYTES,
       supported: recipientSupportsMemo,
-      invalid: memoUnsupported,
-      onChange: (value: string) => {
-        if (new TextEncoder().encode(value).length <= MAX_ZCASH_MEMO_BYTES) setMemo(value)
-      }
+      invalid: memoInvalid,
+      onChange: setMemo
     },
     amountField: {
       value: amount,
